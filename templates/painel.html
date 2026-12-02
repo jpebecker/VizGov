@@ -1,0 +1,357 @@
+{% extends "base.html" %}
+{% set active_page = tipo %}
+
+{% block title %}{{ p.titulo }} — VizGov{% endblock %}
+
+{% block head %}
+<style>
+  :root { --painel-cor: {{ p.hex }}; --painel-rgb: {{ p.rgb }}; }
+  .chart-box { background:white; padding:20px; border-radius:10px; box-shadow:0 2px 10px rgba(0,0,0,.05); margin-bottom:20px; }
+  .chart-container-large { position:relative; height:350px; width:100%; }
+  .chart-container-small { position:relative; height:250px; width:100%; }
+  .chart-container-trend { position:relative; height:280px; width:100%; }
+  #loading-overlay { display:none; position:fixed; inset:0; background:rgba(255,255,255,.7); z-index:9999; align-items:center; justify-content:center; }
+  #loading-overlay.active { display:flex; }
+
+  /* Seletor de UF */
+  .uf-dropdown { position: relative; display: inline-block; }
+  .uf-dropdown-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1.5px solid var(--painel-cor); background: rgba(var(--painel-rgb),.08); color: var(--painel-cor);
+    border-radius: 20px; padding: 5px 14px 5px 12px;
+    font-size: 13px; font-weight: 500; cursor: pointer;
+    transition: all .2s; min-width: 200px; justify-content: space-between;
+  }
+  .uf-dropdown-btn:hover { transform: translateY(-1px); box-shadow: 0 2px 8px rgba(var(--painel-rgb),.2); }
+  .uf-dropdown-arrow { font-size: 10px; opacity: .6; transition: transform .2s; }
+  .uf-dropdown.open .uf-dropdown-arrow { transform: rotate(180deg); }
+
+  .uf-dropdown-menu {
+    position: absolute; top: calc(100% + 8px); left: 0;
+    background: white; border: 0.5px solid #dee2e6; border-radius: 10px;
+    padding: 10px; min-width: 320px; max-width: 400px;
+    box-shadow: 0 4px 16px rgba(0,0,0,.15); z-index: 1000;
+    display: none;
+  }
+  .uf-dropdown.open .uf-dropdown-menu { display: block; }
+
+  .uf-dropdown-search {
+    width: 100%; border: 1px solid #dee2e6; border-radius: 6px;
+    padding: 6px 10px; font-size: 12px; margin-bottom: 10px;
+    background: #f8f9fa;
+  }
+  .uf-dropdown-search:focus { outline: none; border-color: var(--painel-cor); }
+
+  .uf-dropdown-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 6px; max-height: 280px; overflow-y: auto;
+  }
+  .uf-dropdown-item {
+    border: 0.5px solid #dee2e6; border-radius: 6px;
+    padding: 10px 4px; text-align: center; cursor: pointer;
+    transition: all .15s; background: white;
+  }
+  .uf-dropdown-item:hover { background: #f8f9fa; border-color: var(--painel-cor); transform: scale(1.05); }
+  .uf-dropdown-item.active {
+    background: rgba(var(--painel-rgb),.12); border-color: var(--painel-cor);
+    color: var(--painel-cor); font-weight: 600;
+  }
+  .uf-dropdown-sigla { font-size: 13px; font-weight: 600; display: block; }
+  .uf-dropdown-nome { font-size: 9px; color: #6c757d; margin-top: 2px; display: block; }
+
+  @media (max-width: 768px) {
+    .uf-dropdown-grid { grid-template-columns: repeat(3, 1fr); }
+    .uf-dropdown-menu { min-width: 280px; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="loading-overlay">
+  <div class="text-center">
+    <div class="spinner-border text-{{ p.cor }}" role="status"></div>
+    <p class="mt-2 fw-semibold text-{{ p.cor }}">Carregando dados...</p>
+  </div>
+</div>
+
+<div class="container py-4">
+
+  <!-- Cabeçalho -->
+  <div class="d-flex align-items-center pb-3 border-bottom mb-4">
+    <div class="bg-{{ p.cor }} text-white rounded p-3 me-3">
+      <i class="bi {{ p.icone }} fs-3"></i>
+    </div>
+    <div class="flex-grow-1">
+      <div class="d-flex align-items-center gap-3 flex-wrap">
+        <h2 class="fw-bold mb-0 text-{{ p.cor }}">Painel de {{ p.titulo }}</h2>
+
+        <!-- Seletor de UF -->
+        <div class="uf-dropdown" id="ufDropdown">
+          <button class="uf-dropdown-btn" id="ufDropdownBtn" type="button">
+            <i class="bi bi-geo-alt"></i>
+            <span id="ufDropdownText">{{ uf_nomes[dados.uf] }} ({{ dados.uf }})</span>
+            <span class="uf-dropdown-arrow">&#9662;</span>
+          </button>
+          <div class="uf-dropdown-menu">
+            <input type="text" class="uf-dropdown-search" id="ufSearch" placeholder="Buscar estado..." />
+            <div class="uf-dropdown-grid" id="ufGrid">
+              {% for uf in ufs_disponiveis %}
+              <div class="uf-dropdown-item{% if uf == dados.uf %} active{% endif %}"
+                   data-uf="{{ uf }}" data-nome="{{ uf_nomes[uf] }}">
+                <span class="uf-dropdown-sigla">{{ uf }}</span>
+                <span class="uf-dropdown-nome">{{ uf_nomes[uf] }}</span>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+
+        <!-- Seletor de ano -->
+        <div class="btn-group flex-wrap" role="group">
+          {% for ano in anos_disponiveis %}
+          <input type="radio" class="btn-check" name="anoRadio" id="ano{{ ano }}"
+                 value="{{ ano }}" autocomplete="off" {% if ano == dados.ano %}checked{% endif %}>
+          <label class="btn btn-outline-{{ p.cor }} btn-sm" for="ano{{ ano }}">{{ ano }}</label>
+          {% endfor %}
+        </div>
+      </div>
+      <p class="text-muted mb-0 mt-1">{{ p.subtitulo }}</p>
+    </div>
+  </div>
+
+  <!-- Gráficos principais -->
+  <div class="row g-4">
+    <div class="col-lg-8">
+      <div class="chart-box h-100">
+        <h5 class="card-title mb-4">{{ p.titulo_grafico }} — <span class="label-uf">{{ dados.uf }}</span></h5>
+        <div class="chart-container-large">
+          <canvas id="canvasPrincipal"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-4">
+      <div class="card border-{{ p.cor }} mb-3 shadow-sm">
+        <div class="card-body">
+          <h6 class="card-subtitle mb-2 text-muted">{{ p.titulo_total }} — <span class="label-uf">{{ dados.uf }}</span></h6>
+          <h2 class="card-title text-{{ p.cor }} fw-bold" id="valor-total-display">{{ dados.uf_data.total_txt }}</h2>
+          <hr class="my-2">
+          <div class="d-flex align-items-start text-muted" style="font-size:.85rem">
+            <i class="bi bi-info-circle me-2 mt-1"></i>
+            <div>
+              <span>Referência nacional:</span><br>
+              <strong class="text-dark" id="valor-br-ref">{{ dados.total_br_txt }}</strong>
+            </div>
+          </div>
+          <hr class="my-2">
+          <div class="d-flex align-items-center text-muted" style="font-size:.85rem">
+            <i class="bi bi-clock-history me-2"></i>
+            <div>
+              <span>Última coleta:</span><br>
+              <strong class="text-dark" id="data-atualizacao">{{ dados.data_atualizacao }}</strong>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="chart-box mt-4">
+        <h5 class="card-title mb-3">Proporção UF × Federal</h5>
+        <div class="chart-container-small">
+          <canvas id="canvasEsfera"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Série histórica -->
+  <div class="mt-4 chart-box">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h5 class="mb-0">{{ p.titulo_historico }}</h5>
+      <span class="badge bg-{{ p.cor }}">Série temporal</span>
+    </div>
+    <div class="chart-container-trend">
+      <canvas id="canvasTrend"></canvas>
+    </div>
+  </div>
+
+  <!-- Tabela detalhada -->
+  <div class="mt-4 bg-white p-4 rounded shadow-sm">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h5 class="mb-0">{{ p.titulo_tabela }} — <span class="label-uf">{{ dados.uf }}</span></h5>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-hover align-middle">
+        <thead class="table-light">
+          <tr><th>{{ p.colunas[0] }}</th><th class="text-end">{{ p.colunas[1] }}</th></tr>
+        </thead>
+        <tbody id="tbody-tabela">
+          {% for item in dados.uf_data.tabela %}
+          <tr>
+            <td>{{ item[chave_nome] }}</td>
+            <td class="text-end font-monospace">{{ item[chave_valor] | format_brl }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+  const TIPO        = {{ tipo | tojson }};
+  const COR         = {{ p.hex | tojson }};
+  const RGB         = {{ p.rgb | tojson }};
+  const PALETTE     = {{ p.paleta | tojson }};
+  const CHAVE_NOME  = {{ chave_nome | tojson }};
+  const CHAVE_VALOR = {{ chave_valor | tojson }};
+
+  // ==========================================================================
+  // SELETOR DE UF
+  // ==========================================================================
+  (function () {
+    const dropdown = document.getElementById('ufDropdown');
+    const btn      = document.getElementById('ufDropdownBtn');
+    const text     = document.getElementById('ufDropdownText');
+    const search   = document.getElementById('ufSearch');
+    const grid     = document.getElementById('ufGrid');
+    const items    = grid.querySelectorAll('.uf-dropdown-item');
+
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      dropdown.classList.toggle('open');
+      if (dropdown.classList.contains('open')) search.focus();
+    });
+    document.addEventListener('click', () => dropdown.classList.remove('open'));
+    dropdown.querySelector('.uf-dropdown-menu').addEventListener('click', e => e.stopPropagation());
+
+    search.addEventListener('input', function () {
+      const termo = this.value.toLowerCase();
+      items.forEach(item => {
+        const match = item.dataset.uf.toLowerCase().includes(termo) || item.dataset.nome.toLowerCase().includes(termo);
+        item.style.display = match ? '' : 'none';
+      });
+    });
+
+    grid.addEventListener('click', function (e) {
+      const item = e.target.closest('.uf-dropdown-item');
+      if (!item) return;
+      items.forEach(el => { el.classList.remove('active'); el.style.display = ''; });
+      item.classList.add('active');
+      text.textContent = item.dataset.nome + ' (' + item.dataset.uf + ')';
+      dropdown.classList.remove('open');
+      search.value = '';
+      fetchData(state.ano, item.dataset.uf);
+    });
+  })();
+
+  // ==========================================================================
+  // GRÁFICOS
+  // ==========================================================================
+  Chart.defaults.font.family = "'Segoe UI', Roboto, sans-serif";
+  Chart.defaults.color = "#6c757d";
+
+  let state = {{ dados | tojson }};
+  let mainChart = null, esferaChart = null, trendChart = null;
+
+  const fmt = v => v.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+  const fmtCurto = v => {
+    if (v >= 1e12) return 'R$ ' + (v / 1e12).toFixed(1) + ' Tri';
+    if (v >= 1e9)  return 'R$ ' + (v / 1e9).toFixed(1) + ' Bi';
+    if (v >= 1e6)  return 'R$ ' + (v / 1e6).toFixed(1) + ' Mi';
+    return 'R$ ' + v;
+  };
+
+  function initMainChart() {
+    mainChart = new Chart(document.getElementById('canvasPrincipal'), {
+      type: 'doughnut',
+      data: { labels: state.uf_data.labels, datasets: [{ data: state.uf_data.values, backgroundColor: PALETTE, borderWidth: 2, borderColor: '#fff' }] },
+      options: { responsive: true, maintainAspectRatio: false, cutout: '65%',
+        plugins: { legend: {position: 'bottom', labels: {usePointStyle: true, boxWidth: 10}}, tooltip: {callbacks: {label: c => ' ' + fmt(c.raw)}} } }
+    });
+  }
+
+  function initEsferaChart() {
+    if (esferaChart) esferaChart.destroy();
+    esferaChart = new Chart(document.getElementById('canvasEsfera'), {
+      type: 'pie',
+      data: { labels: [state.uf, 'Brasil (Federal)'], datasets: [{ data: [state.uf_data.total, state.total_br], backgroundColor: [COR, '#0d6efd'], borderWidth: 2, borderColor: '#fff' }] },
+      options: { responsive: true, maintainAspectRatio: false,
+        plugins: { legend: {position: 'bottom'}, tooltip: {callbacks: {label: c => ' ' + fmt(c.raw)}} } }
+    });
+  }
+
+  function initTrendChart(anos, br, uf, ufLabel) {
+    if (trendChart) trendChart.destroy();
+    trendChart = new Chart(document.getElementById('canvasTrend'), {
+      type: 'bar',
+      data: { labels: anos, datasets: [
+        { label: 'Brasil (Federal)', data: br, backgroundColor: 'rgba(13,110,253,.7)', borderColor: '#0d6efd', borderWidth: 1, borderRadius: 4 },
+        { label: ufLabel, data: uf, backgroundColor: 'rgba(' + RGB + ',.7)', borderColor: COR, borderWidth: 1, borderRadius: 4 }
+      ]},
+      options: { responsive: true, maintainAspectRatio: false,
+        plugins: { legend: {position: 'top'}, tooltip: {callbacks: {label: c => ' ' + fmt(c.raw)}} },
+        scales: { y: { ticks: { callback: fmtCurto } } } }
+    });
+  }
+
+  function updateUI() {
+    document.querySelectorAll('.label-uf').forEach(el => el.textContent = state.uf);
+    document.getElementById('valor-total-display').textContent = state.uf_data.total_txt;
+    document.getElementById('valor-br-ref').textContent        = state.total_br_txt;
+    document.getElementById('data-atualizacao').textContent    = state.data_atualizacao;
+
+    mainChart.data.labels = state.uf_data.labels;
+    mainChart.data.datasets[0].data = state.uf_data.values;
+    mainChart.update();
+    initEsferaChart();
+
+    const tbody = document.getElementById('tbody-tabela');
+    tbody.replaceChildren(...state.uf_data.tabela.map(item => {
+      const tr = document.createElement('tr');
+      const nome = tr.insertCell();
+      const valor = tr.insertCell();
+      nome.textContent = item[CHAVE_NOME];
+      valor.textContent = fmt(Number(item[CHAVE_VALOR]));
+      valor.className = 'text-end font-monospace';
+      return tr;
+    }));
+  }
+
+  function fetchData(ano, uf) {
+    const overlay = document.getElementById('loading-overlay');
+    overlay.classList.add('active');
+    fetch(`/api/${TIPO}?ano=${ano}&uf=${uf}`)
+      .then(r => r.json())
+      .then(json => {
+        const ufMudou = json.uf !== state.uf;
+        state = json;
+        updateUI();
+        if (ufMudou) fetchTrend();
+      })
+      .catch(err => console.error('Erro ao carregar dados:', err))
+      .finally(() => overlay.classList.remove('active'));
+  }
+
+  function fetchTrend() {
+    fetch(`/api/historico/${TIPO}?uf=${state.uf}`)
+      .then(r => r.json())
+      .then(json => initTrendChart(json.anos, json.br, json.uf, json.uf_label))
+      .catch(err => console.error('Erro ao carregar série histórica:', err));
+  }
+
+  document.querySelectorAll('input[name="anoRadio"]').forEach(r => {
+    r.addEventListener('change', function () {
+      const ano = parseInt(this.value);
+      if (ano !== state.ano) fetchData(ano, state.uf);
+    });
+  });
+
+  initMainChart();
+  initEsferaChart();
+  fetchTrend();
+</script>
+{% endblock %}

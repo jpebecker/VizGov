@@ -1,211 +1,182 @@
 # VizGov
 
-> Plataforma de visualização de dados fiscais públicos do Brasil. Receitas e despesas do governo federal e dos 27 estados, com série histórica de 2015 até o ano corrente.
+Plataforma de visualização de dados fiscais públicos do Brasil. Apresenta receitas e despesas do governo federal e dos 26 estados e do Distrito Federal, com série histórica desde 2015, a partir de dados oficiais do Tesouro Nacional.
 
-[![Python](https://img.shields.io/badge/Python-3.10%2B-blue)](https://www.python.org/)
-[![Flask](https://img.shields.io/badge/Flask-2.0%2B-green)](https://flask.palletsprojects.com/)
-[![pandas](https://img.shields.io/badge/pandas-2.0%2B-150458?logo=pandas)](https://pandas.pydata.org/)
-[![D3.js](https://img.shields.io/badge/D3.js-7.x-orange)](https://d3js.org/)
-[![Bootstrap](https://img.shields.io/badge/Bootstrap-5.3-purple)](https://getbootstrap.com/)
-[![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Flask](https://img.shields.io/badge/Flask-3.1-000000?logo=flask)](https://flask.palletsprojects.com/)
+[![pandas](https://img.shields.io/badge/pandas-3.1-150458?logo=pandas)](https://pandas.pydata.org/)
+[![Chart.js](https://img.shields.io/badge/Chart.js-4.4-FF6384?logo=chartdotjs&logoColor=white)](https://www.chartjs.org/)
+[![D3.js](https://img.shields.io/badge/D3.js-7.8-F9A03C?logo=d3dotjs&logoColor=white)](https://d3js.org/)
+[![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-lightgrey)](LICENSE)
 
----
+![Página inicial do VizGov com mapa coroplético dos estados](docs/inicio.jpg)
 
-## Sobre o Projeto
+## Sumário
 
-O **VizGov** nasceu como trabalho final da disciplina **CIN7405 — Projeto de Informatização** da Universidade Federal de Santa Catarina (UFSC), com o objetivo de simplificar o acesso a dados fiscais públicos. O projeto original consolidava receitas e despesas de Santa Catarina e do governo federal disponíveis via Portal da Transparência.
+- [Visão geral](#visão-geral)
+- [Funcionalidades](#funcionalidades)
+- [Fonte de dados e metodologia](#fonte-de-dados-e-metodologia)
+- [Arquitetura](#arquitetura)
+- [Instalação](#instalação)
+- [Coleta de dados](#coleta-de-dados)
+- [API](#api)
+- [Testes](#testes)
+- [Limitações](#limitações)
+- [Histórico do projeto](#histórico-do-projeto)
+- [Licença](#licença)
+- [Autor](#autor)
 
-Após a entrega acadêmica, o projeto foi reestruturado como portfólio pessoal: a fonte de dados migrou para a **API REST do SICONFI** (Tesouro Nacional), a cobertura foi expandida para todos os 27 estados mais o governo federal, e a interface ganhou visualizações interativas com mapa coroplético, seletor dinâmico de UF e série histórica completa.
+## Visão geral
 
----
+Os dados fiscais dos entes federativos são públicos, mas estão distribuídos em relatórios extensos e em formatos pouco acessíveis ao cidadão. O VizGov coleta esses dados de forma automatizada, padroniza a estrutura e os apresenta em painéis interativos, permitindo comparar estados entre si e com a União ao longo do tempo.
+
+| Painel de Receitas | Painel de Despesas |
+|---|---|
+| ![Painel de Receitas](docs/receitas.jpg) | ![Painel de Despesas](docs/despesas.jpg) |
 
 ## Funcionalidades
 
-- **Mapa coroplético interativo** — distribuição de receitas ou despesas por estado, construído com D3.js + TopoJSON
-- **Painel de Receitas** — composição por origem, evolução histórica e comparativo UF × federal
-- **Painel de Despesas** — distribuição por função orçamentária, série temporal e proporção estadual
-- **Seletor de UF customizado** — grid visual com 28 entes, busca por sigla ou nome completo
-- **Série histórica 2015–presente** — backfill completo via CLI, sem reprocessar dados já existentes
-- **Atualização AJAX** — troca de UF e ano sem reload de página
-- **ETL automático no startup** — coleta dados do ano corrente para os entes que ainda não possuem arquivo local
+- **Mapa coroplético:** distribuição de receitas ou despesas por estado, construída com D3.js e TopoJSON.
+- **Painel de Receitas:** composição da arrecadação por origem, total do ano e comparação com a União.
+- **Painel de Despesas:** execução orçamentária (valores liquidados) por função de governo.
+- **Série histórica:** evolução anual desde 2015 para o estado selecionado e para a União.
+- **Seletor de estado:** busca por sigla ou nome, com atualização dos painéis sem recarregar a página.
+- **Atualização automática:** ao iniciar, o servidor coleta os dados ausentes e atualiza os do ano corrente e do anterior, que ainda recebem novas publicações.
 
----
+## Fonte de dados e metodologia
 
-## Fonte de Dados
+Todos os dados vêm da API REST do **SICONFI** (Sistema de Informações Contábeis e Fiscais do Setor Público Brasileiro), mantida pela Secretaria do Tesouro Nacional. O VizGov não produz nem altera os valores: apenas coleta, filtra e agrega.
 
-Os dados são coletados exclusivamente via **API REST do SICONFI** (Sistema de Informações Contábeis e Fiscais do Setor Público Brasileiro), mantida pelo Tesouro Nacional. O VizGov não produz nem modifica os dados — apenas os coleta, processa e exibe.
-
-| Endpoint SICONFI | Dados coletados | Coluna utilizada |
+| Demonstrativo | Conteúdo | Valor utilizado |
 |---|---|---|
-| `RREO-Anexo 03` | Receitas por origem | Colunas mensais `<MR-N>...<MR>` somadas para o YTD do ano |
-| `RREO-Anexo 02` | Despesas liquidadas por função orçamentária | `DESPESAS LIQUIDADAS ATÉ O BIMESTRE (d)` |
+| RREO, Anexo 03 | Receitas correntes por origem | Soma das colunas mensais do exercício (`<MR-N>` a `<MR>`) |
+| RREO, Anexo 02 | Despesas por função de governo | `DESPESAS LIQUIDADAS ATÉ O BIMESTRE (d)`, exceto intraorçamentárias |
 
-> **Nota sobre receitas:** a coluna `"TOTAL (ÚLTIMOS 12 MESES)"` do Anexo 03 representa uma janela móvel de 12 meses e não o acumulado do ano corrente. Por isso, o VizGov soma as colunas mensais `<MR-N>...<MR>` correspondentes apenas aos meses do exercício em curso, garantindo um YTD correto para qualquer bimestre.
+**Período de referência.** Para anos encerrados, utiliza-se o relatório do 6º bimestre, que contém o exercício completo. Para o ano corrente, utiliza-se o bimestre mais recente publicado.
 
----
+**Receitas acumuladas no ano.** A coluna `TOTAL (ÚLTIMOS 12 MESES)` do Anexo 03 representa uma janela móvel de doze meses, e não o acumulado do exercício. Por esse motivo, o VizGov soma apenas as colunas mensais correspondentes aos meses já decorridos do ano. No 6º bimestre o resultado coincide com a coluna total.
 
-## Estrutura do Projeto
+**Despesas.** São consideradas apenas as 28 funções de governo definidas pela Portaria MOG nº 42/1999, descartando subfunções e linhas de totalização.
+
+## Arquitetura
+
+```
+API SICONFI  ->  extract.py (coleta e tratamento com pandas)  ->  database/{UF}/{tipo}_{ano}.json
+                                                                          |
+                                                          main.py (Flask: páginas e API JSON)
+                                                                          |
+                                                    Navegador (Bootstrap 5, Chart.js, D3.js)
+```
 
 ```
 vizgov/
-├── database/                      # JSONs gerados pelo extract.py
-│   ├── BR/
-│   │   ├── receitas_2024.json
-│   │   └── despesas_2024.json
-│   └── SC/ ...                    # Uma subpasta por ente (26 estados + DF + União)
+├── database/              Dados coletados, um diretório por ente (BR, AC, AL, ...)
+├── docs/                  Imagens utilizadas neste README
 ├── templates/
-│   ├── base.html                  # Layout base com navbar e footer
-│   ├── index.html                 # Página inicial com mapa coroplético
-│   ├── receita.html               # Painel de Receitas
-│   ├── despesa.html               # Painel de Despesas
-│   └── about.html                 # Sobre o projeto
-├── extract.py                     # ETL + CLI: coleta SICONFI, processa com pandas, persiste JSON
-└── main.py                        # Aplicação Flask — rotas SSR e endpoints AJAX
+│   ├── base.html          Layout comum (navegação e rodapé)
+│   ├── index.html         Página inicial com o mapa coroplético
+│   ├── painel.html        Painel de Receitas e de Despesas
+│   └── about.html         Página "Sobre"
+├── extract.py             Coleta (ETL) e interface de linha de comando
+├── main.py                Aplicação Flask
+├── test_extract.py        Testes automatizados
+├── requirements.txt       Dependências da aplicação
+└── requirements-dev.txt   Dependências de desenvolvimento
 ```
 
-### Formato dos JSONs
+Formato dos arquivos de dados:
 
-Das Receitas
-```json
-[{"ORIGEM RECEITA": "Contribuições", "VALOR REALIZADO": 1377481271944.0},[]]
-```
-Das Despesas
-```json
-[{"funcao": "Previdência Social", "valor": 1046816000000.0},[]]
-```
+```jsonc
+// database/SC/receitas_2025.json
+[
+  {"ORIGEM RECEITA": "Impostos, Taxas e Contribuições de Melhoria", "VALOR REALIZADO": 56474443981.92},
+  {"ORIGEM RECEITA": "Transferências Correntes", "VALOR REALIZADO": 12483111595.60}
+]
 
-### Fluxo de dados
-
+// database/SC/despesas_2025.json
+[
+  {"funcao": "Previdência Social", "valor": 11053631468.44},
+  {"funcao": "Educação", "valor": 8635556586.83}
+]
 ```
-SICONFI API → extract.py (pandas) → database/{UF}/tipo_ano.json
-                                              ↓
-                                Flask (SSR + AJAX endpoints)
-                                              ↓
-                           Chart.js · D3.js · Bootstrap 5
-```
-
----
 
 ## Instalação
 
-### Pré-requisitos
-
-- Python 3.10+
-- pip
-
-### Passos
+Pré-requisito: Python 3.10 ou superior.
 
 ```bash
-# 1. Clonar o repositório
-git clone https://github.com/jpebecker/vizgov.git
-cd vizgov
+git clone https://github.com/jpebecker/VizGov.git
+cd VizGov
 
-# 2. Criar e ativar ambiente virtual
 python -m venv venv
-source venv/bin/activate      # Linux/macOS
-venv\Scripts\activate         # Windows
+source venv/bin/activate        # Linux/macOS
+venv\Scripts\activate           # Windows
 
-# 3. Instalar dependências
-pip install flask pandas requests
-
-# 4. Popular o banco de dados histórico
-python extract.py --all --start 2015
-
-# 5. Subir o servidor
+pip install -r requirements.txt
 python main.py
 ```
 
-A aplicação estará disponível em `http://localhost:5000`. No primeiro startup, o servidor coleta automaticamente os dados do ano corrente para os entes que ainda não possuem arquivo local.
+A aplicação fica disponível em `http://localhost:5000`. O repositório já inclui a base de dados coletada; ao iniciar, o servidor atualiza em segundo plano apenas o que estiver ausente ou desatualizado.
 
----
+Para habilitar o modo de depuração do Flask em desenvolvimento, defina `FLASK_DEBUG=1` antes de executar. Não utilize esse modo em ambientes públicos.
 
-## Coleta de Dados (CLI)
+## Coleta de dados
 
-Todo o ETL é feito pelo `extract.py`, que também serve como script standalone para backfill e recoleta.
+O `extract.py` também funciona como ferramenta de linha de comando para coleta e recoleta.
+
+| Comando | Efeito |
+|---|---|
+| `python extract.py` | Coleta o ano corrente para todos os entes |
+| `python extract.py --anos 2023 2024` | Coleta anos específicos |
+| `python extract.py --ufs BR SC SP` | Coleta apenas os entes informados |
+| `python extract.py --all --start 2015` | Coleta toda a série a partir de 2015 |
+| `python extract.py --ufs BR --anos 2024 --force` | Força a recoleta, mesmo com arquivo atualizado |
+| `python extract.py --list-ufs` | Lista os entes disponíveis e seus códigos IBGE |
+
+Arquivos existentes são preservados, exceto os do ano corrente e do anterior com mais de sete dias, que são atualizados. A coleta completa de um ano para os 28 entes leva cerca de três minutos, devido ao intervalo entre requisições adotado para não sobrecarregar a API pública.
+
+## API
+
+Todas as rotas aceitam apenas `GET`. O parâmetro `tipo` assume `receitas` ou `despesas`.
+
+| Rota | Retorno |
+|---|---|
+| `/` | Página inicial com o mapa |
+| `/receitas?uf=SC&ano=2025` | Painel de Receitas |
+| `/despesas?uf=SC&ano=2025` | Painel de Despesas |
+| `/sobre` | Página sobre o projeto |
+| `/api/{tipo}?uf=SC&ano=2025` | Dados do painel em JSON |
+| `/api/historico/{tipo}?uf=SC` | Série anual do estado e da União |
+| `/api/mapa/{tipo}?ano=2025` | Total por estado para o mapa |
+| `/api/anos/{tipo}` | Anos disponíveis na base local |
+
+Parâmetros inválidos são substituídos pelos valores padrão (`uf=BR` e o ano corrente).
+
+## Testes
 
 ```bash
-# Coletar o ano atual para todos os entes
-python extract.py
-
-# Coletar anos específicos para todos os entes
-python extract.py --anos 2023 2024
-
-# Coletar um subconjunto de entes para o ano atual
-python extract.py --ufs BR SC SP RJ
-
-# Backfill completo: todos os entes, de 2015 até o ano atual
-python extract.py --all --start 2015
-
-# Backfill a partir de um ano específico
-python extract.py --all --start 2020
-
-# Combinar: entes e anos específicos
-python extract.py --ufs BR SC --anos 2022 2023 2024
-
-# Forçar recoleta mesmo que o arquivo já exista
-python extract.py --ufs BR --anos 2024 --force
-
-# Listar todos os entes disponíveis
-python extract.py --list-ufs
+pip install -r requirements-dev.txt
+python -m pytest
 ```
 
-Arquivos já existentes são ignorados por padrão — a coleta detecta automaticamente o que falta e processa apenas o necessário. O tempo de coleta é de aproximadamente **3 minutos por ano** para todos os 28 entes.
-
----
-
-## Endpoints da API
-
-| Método | Rota | Descrição |
-|---|---|---|
-| `GET` | `/` | Página inicial com mapa coroplético |
-| `GET` | `/receitas?uf=SC&ano=2023` | Painel de Receitas (SSR) |
-| `GET` | `/despesas?uf=SC&ano=2023` | Painel de Despesas (SSR) |
-| `GET` | `/sobre` | Página sobre o projeto |
-| `GET` | `/api/receitas?uf=SC&ano=2023` | JSON — dados de receitas para o painel |
-| `GET` | `/api/despesas?uf=SC&ano=2023` | JSON — dados de despesas para o painel |
-| `GET` | `/api/historico/receitas?uf=SC` | JSON — série temporal de receitas |
-| `GET` | `/api/historico/despesas?uf=SC` | JSON — série temporal de despesas |
-| `GET` | `/api/mapa/receitas?ano=2023` | JSON — totais por UF para o mapa coroplético |
-| `GET` | `/api/mapa/despesas?ano=2023` | JSON — totais por UF para o mapa coroplético |
-| `GET` | `/api/anos/receitas` | JSON — anos disponíveis no banco local |
-| `GET` | `/api/anos/despesas` | JSON — anos disponíveis no banco local |
-
----
-
-## Stack
-
-| Camada | Tecnologias |
-|---|---|
-| Backend | Python 3.10+, Flask |
-| ETL | pandas, requests |
-| Visualização | Chart.js, D3.js, TopoJSON |
-| Frontend | Bootstrap 5, Bootstrap Icons |
-| Armazenamento | JSON (filesystem local) |
-
----
-
-## Autor
-
-**João Pedro Becker Schneider**
-
-Ciência da Informação — UFSC
-
-[GitHub](https://github.com/jpebecker) · [LinkedIn](https://linkedin.com/in/jpebecker) · [jpebecker@gmail.com](mailto:jpebecker@gmail.com)
-
----
+Os testes cobrem as regras de seleção de bimestre e de colunas mensais, a agregação dos gráficos, a política de atualização dos arquivos e o formato das respostas da API.
 
 ## Limitações
 
-**Granularidade bimestral**
+- **Defasagem bimestral.** O SICONFI publica dados consolidados por bimestre, e o bimestre vigente costuma estar em fase de envio pelos entes. Os valores do ano corrente refletem, portanto, a execução de aproximadamente dois meses atrás.
+- **Padronização em vez de atualidade.** Os portais de transparência estaduais oferecem dados mais recentes, mas cada um possui estrutura própria. O SICONFI foi escolhido por oferecer um formato único para todos os entes.
+- **Escopo.** São apresentadas apenas receitas correntes e despesas por função. Receitas de capital, municípios e subfunções não fazem parte do escopo atual.
 
-O SICONFI publica dados consolidados por bimestre, não por dia. Para o ano corrente, os dados disponíveis correspondem sempre ao bimestre anterior ao corrente (o bimestre vigente costuma estar em fase de consolidação pelos entes). Isso significa que os dados mais recentes têm uma defasagem de aproximadamente dois meses em relação à execução orçamentária real.
+## Histórico do projeto
 
-**Padronização vs. atualidade**
-
-O Portal da Transparência oferece dados mais atualizados, mas cada estado mantém seu próprio portal com estrutura e URLs distintas — o que inviabiliza a coleta padronizada em escala. O SICONFI, ao centralizar os dados de todos os entes em um único endpoint REST com estrutura uniforme, permite a cobertura nacional ao custo de uma defasagem bimestral.
-
----
+O VizGov foi desenvolvido inicialmente como trabalho final da disciplina CIN7405 (Projeto de Informatização) da Universidade Federal de Santa Catarina (UFSC), com dados de Santa Catarina e da União obtidos do Portal da Transparência. Após a entrega acadêmica, o projeto foi reestruturado: a fonte passou a ser a API do SICONFI, a cobertura foi ampliada para todos os estados e a interface ganhou o mapa coroplético e a série histórica.
 
 ## Licença
 
-Distribuído sob a licença MIT. Consulte o arquivo [LICENSE](LICENSE) para mais detalhes.
+Distribuído sob a licença MIT. Consulte o arquivo [LICENSE](LICENSE).
+
+## Autor
+
+**João Pedro Becker Schneider**, Ciência da Informação, UFSC
+
+[GitHub](https://github.com/jpebecker) · [LinkedIn](https://linkedin.com/in/jpebecker)

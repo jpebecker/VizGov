@@ -32,10 +32,11 @@ import requests
 # ─────────────────────────────────────────────────────────────────────────────
 
 SICONFI_URL  = "https://apidatalake.tesouro.gov.br/ords/siconfi/tt/rreo"
-DATABASE_DIR = "database"
+DATABASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "database")
 CURRENT_YEAR = datetime.today().year
 THROTTLE     = 1.0   # seconds between API requests
 TIMEOUT      = 90    # request timeout in seconds
+REFRESH_DAYS = 7     # files of the current and previous year older than this are re-collected
 
 # ─────────────────────────────────────────────────────────────────────────────
 # ENTITIES  (state abbreviation → IBGE code)
@@ -136,16 +137,21 @@ def setup() -> None:
 # PATH HELPERS
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _uf_dir(uf: str) -> str:
-    path = os.path.join(DATABASE_DIR, uf.upper())
-    os.makedirs(path, exist_ok=True)
-    return path
+def json_path(tipo: str, uf: str, year: int) -> str:
+    return os.path.join(DATABASE_DIR, uf.upper(), f"{tipo}_{year}.json")
 
-def _json_path(tipo: str, uf: str, year: int) -> str:
-    return os.path.join(_uf_dir(uf), f"{tipo}_{year}.json")
-
-def file_exists(tipo: str, uf: str, year: int) -> bool:
-    return os.path.exists(_json_path(tipo, uf, year))
+def needs_update(tipo: str, uf: str, year: int) -> bool:
+    """
+    True when the file is missing, or when it belongs to the current or previous
+    year and is older than REFRESH_DAYS (those years are still being published).
+    """
+    path = json_path(tipo, uf, year)
+    if not os.path.exists(path):
+        return True
+    if year < CURRENT_YEAR - 1:
+        return False
+    # shortcut: age-based refresh re-downloads unchanged data weekly; store the bimester in the file if API load matters
+    return time.time() - os.path.getmtime(path) > REFRESH_DAYS * 86400
 
 def get_available_years(tipo: str, uf: str) -> list[int]:
     """Return sorted list of years for which a local JSON file exists."""
@@ -162,7 +168,8 @@ def get_available_years(tipo: str, uf: str) -> list[int]:
     return sorted(years)
 
 def _save(tipo: str, uf: str, year: int, data: list) -> None:
-    path = _json_path(tipo, uf, year)
+    path = json_path(tipo, uf, year)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     logging.info("Saved: %s  (%d records)", path, len(data))
@@ -383,7 +390,7 @@ def _collect_despesas(uf: str, year: int) -> bool:
         logging.warning("Expenditures %s/%s | no budget functions found after filtering", uf, year)
         return False
 
-    # Keys must match exactly what despesa.html and the AJAX endpoint expect
+    # Keys must match CAMPOS["despesas"] (used by painel.html and the API)
     output = [
         {
             "funcao": row["conta"],
@@ -405,7 +412,7 @@ def _collect_despesas(uf: str, year: int) -> bool:
 def collect(ufs: list[str] = None, years: list[int] = None, force: bool = False) -> None:
     """
     Collect revenues and expenditures for the given entities and years.
-    Skips files that already exist unless force=True.
+    Skips files that are up to date (see needs_update) unless force=True.
     """
     if ufs is None:
         ufs = list(ENTES.keys())
@@ -418,8 +425,8 @@ def collect(ufs: list[str] = None, years: list[int] = None, force: bool = False)
                 ("receitas", _collect_receitas),
                 ("despesas", _collect_despesas),
             ]:
-                if not force and file_exists(tipo, uf, year):
-                    logging.info("Already exists: %s %s/%s — skipping", tipo, uf, year)
+                if not force and not needs_update(tipo, uf, year):
+                    logging.info("Up to date: %s %s/%s — skipping", tipo, uf, year)
                     continue
                 fn(uf, year)
                 time.sleep(THROTTLE)
@@ -434,60 +441,33 @@ def format_currency(value: float) -> str:
         v = float(value)
     except (TypeError, ValueError):
         return "R$ 0,00"
-    if v >= 1_000_000_000_000:
-        return f"R$ {v / 1_000_000_000_000:.2f} Tri"
-    if v >= 1_000_000_000:
-        return f"R$ {v / 1_000_000_000:.2f} Bi"
-    if v >= 1_000_000:
-        return f"R$ {v / 1_000_000:.2f} Mi"
+    for limite, sufixo in ((1e12, "Tri"), (1e9, "Bi"), (1e6, "Mi")):
+        if v >= limite:
+            return f"R$ {v / limite:.2f} {sufixo}".replace(".", ",")
     return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
-def parse_value(v) -> float:
-    """Safely coerce any numeric or string representation to float."""
-    try:
-        if isinstance(v, (int, float)):
-            return float(v)
-        return float(str(v).replace(".", "").replace(",", "."))
-    except Exception:
-        return 0.0
+# tipo → (label key, value key, number of slices before the "Outros" bucket)
+CAMPOS: dict[str, tuple[str, str, int]] = {
+    "receitas": ("ORIGEM RECEITA", "VALOR REALIZADO", 7),
+    "despesas": ("funcao", "valor", 8),
+}
 
-def total_receitas(data: list) -> float:
-    """Sum all realised revenue values from a revenues JSON list."""
-    return sum(parse_value(r.get("VALOR REALIZADO", 0)) for r in data)
+def total(tipo: str, data: list) -> float:
+    """Sum all values of a revenues or expenditures JSON list."""
+    _, valor, _ = CAMPOS[tipo]
+    return sum(float(r.get(valor, 0)) for r in data)
 
-def total_despesas(data: list) -> float:
-    """Sum all settled expenditure values from an expenditures JSON list."""
-    return sum(parse_value(r.get("valor", 0)) for r in data)
-
-def chart_receitas(data: list) -> tuple[list, list, float]:
+def chart(tipo: str, data: list) -> tuple[list, list, float]:
     """
-    Prepare revenue data for a chart.
-    Returns (labels, values, total) — top 7 categories plus an 'Others' bucket.
+    Prepare data for a doughnut chart.
+    Returns (labels, values, total): the largest items plus an 'Outros' bucket.
     """
-    items = sorted(
-        [{"name": r["ORIGEM RECEITA"], "value": parse_value(r["VALOR REALIZADO"])} for r in data],
-        key=lambda x: x["value"], reverse=True
-    )
-    total = sum(i["value"] for i in items)
-    top, rest = items[:7], items[7:]
+    nome, valor, top_n = CAMPOS[tipo]
+    items = sorted(((r[nome], float(r[valor])) for r in data), key=lambda x: x[1], reverse=True)
+    top, rest = items[:top_n], items[top_n:]
     if rest:
-        top.append({"name": "Outros", "value": sum(i["value"] for i in rest)})
-    return [i["name"] for i in top], [i["value"] for i in top], total
-
-def chart_despesas(data: list) -> tuple[list, list, float]:
-    """
-    Prepare expenditure data for a chart.
-    Returns (labels, values, total) — top 8 functions plus an 'Others' bucket.
-    """
-    items = sorted(
-        [{"name": r["funcao"], "value": parse_value(r["valor"])} for r in data],
-        key=lambda x: x["value"], reverse=True
-    )
-    total = sum(i["value"] for i in items)
-    top, rest = items[:8], items[8:]
-    if rest:
-        top.append({"name": "Outros", "value": sum(i["value"] for i in rest)})
-    return [i["name"] for i in top], [i["value"] for i in top], total
+        top.append(("Outros", sum(v for _, v in rest)))
+    return [n for n, _ in top], [v for _, v in top], sum(v for _, v in items)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # STANDALONE ENTRY POINT
